@@ -356,6 +356,16 @@ class TaskManagerImpl implements TaskManager {
       runStatsSnapshot: (taskId) => this.#runStats.get(taskId)?.snapshot(this.#now()),
       stopRequested: (taskId) => this.#stopsPending.request(taskId),
       releaseTaskLeases: (taskId) => this.#concurrency.releaseTask(taskId),
+      releaseUnconfirmedStop: (taskId) => {
+        this.#releaseSlotForTask(taskId)
+        this.#concurrency.releaseTask(taskId)
+        const live = this.#live.get(taskId)
+        if (live?.handle.hasExited?.() === true) {
+          live.unsubscribe()
+          this.#live.delete(taskId)
+          this.#outcome.release(taskId)
+        }
+      },
       stopSettled: (taskId, confirmedOwner) => {
         const ended = confirmedOwner === undefined ? null : this.#tryLoad(taskId)
         if (ended?.status === "cancelled" && stopOwnerKey(ended) === confirmedOwner) {

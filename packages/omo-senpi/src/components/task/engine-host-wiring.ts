@@ -79,7 +79,20 @@ export function composeEngineHostWiring(input: EngineHostWiringInput): EngineHos
     },
   })
 
-  const hostRouting = { ...host.routing, storeDir: baseStore.stateDir }
+  const notifyHostReachable = (socket: string): void => {
+    void lifecycle.notifyHostReachable?.(socket)
+  }
+  const hostRouting = {
+    ...host.routing,
+    shardEvents: {
+      ...host.routing.shardEvents,
+      onReattachOutcome: (info: Parameters<NonNullable<typeof host.routing.shardEvents.onReattachOutcome>>[0]) => {
+        host.routing.shardEvents.onReattachOutcome?.(info)
+        if (info.outcome !== "lost") notifyHostReachable(info.socket)
+      },
+    },
+    storeDir: baseStore.stateDir,
+  }
   const parentLink = createChildParentWiring({ pi, runtime, labelOf: (taskId) => childLabel(baseStore, taskId) })
   const baseRunnerContext: RunnerBuildContext = {
     runtime,
@@ -88,6 +101,7 @@ export function composeEngineHostWiring(input: EngineHostWiringInput): EngineHos
     kernelToolBindings: input.lifecycle.kernelToolBindings,
     agentDir: host.agentDir,
     onHostWarning: host.notices.add,
+    onHostReachable: notifyHostReachable,
     hostRouting,
     ...parentLink,
     excludeModels: () => getOmoConfig().exclude_models,

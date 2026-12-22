@@ -154,10 +154,11 @@ export function ownsPendingStop(record: TaskRecord, fresh: TaskRecord | null): b
   return fresh !== null && acceptsStopProof(fresh, stopOwnerKey(record))
 }
 
-/** What a cancel driver reports back to its steering owner: the confirmed end, and the one settlement of its stop. */
+/** What a cancel driver reports back to its steering owner: the confirmed end, exhaustion, and the one settlement of its stop. */
 export type HostSessionCancelSink = {
   active(): boolean
   ended(): Promise<void>
+  exhausted?(reason: string): void
   settle(): void
 }
 

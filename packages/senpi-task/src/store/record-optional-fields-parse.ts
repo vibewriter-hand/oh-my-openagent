@@ -28,7 +28,14 @@ export function parseOptionalCancelRequest(record: Record<string, unknown>): Tas
   if (value === undefined) return undefined
   if (!isRecord(value)) throw new Error("cancel_requested is not an object")
   const reason = readOptionalString(value, "reason")
-  return { requested_at: readString(value, "requested_at"), ...(reason === undefined ? {} : { reason }) }
+  const unconfirmedAt = readOptionalString(value, "unconfirmed_at")
+  const unconfirmedReason = readOptionalString(value, "unconfirmed_reason")
+  return {
+    requested_at: readString(value, "requested_at"),
+    ...(reason === undefined ? {} : { reason }),
+    ...(unconfirmedAt === undefined ? {} : { unconfirmed_at: unconfirmedAt }),
+    ...(unconfirmedReason === undefined ? {} : { unconfirmed_reason: unconfirmedReason }),
+  }
 }
 
 export function parseOptionalClosingChild(record: Record<string, unknown>): TaskRecord["fallback_closing_child"] {

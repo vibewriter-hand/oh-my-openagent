@@ -11,6 +11,7 @@ import type {
   TaskStatus,
   AwaitingInputReason,
 } from "../../state"
+import type { CancelPresentationState } from "../../state/cancel-presentation"
 import type { CallerSessionResolver } from "../control"
 
 export type OutputManager = Pick<TaskManager, "get" | "list" | "concurrency">
@@ -58,6 +59,7 @@ export type TaskSnapshot = {
   // "resumed, waiting for input" names why and the one-step actions.
   readonly awaiting_input?: AwaitingInputDetails
   // A cancel waits for this child's lost connection; it may still be running on its host.
+  readonly cancel_state?: CancelPresentationState
   readonly stop?: string
   // The child has not launched yet: its start-time fallback model is waiting for a lane slot.
   readonly start_queued?: StartQueued

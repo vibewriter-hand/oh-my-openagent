@@ -41,6 +41,7 @@ async function runDriver(context: LifecycleContext, record: TaskRecord, sink: Ho
     if (!stillOurs()) return
     if (end.kind === "ended") return await sink.ended()
     if (end.kind === "pending") finishOnLateClose(record, end.settled, sink, stillOurs)
+    sink.exhausted?.(end.kind === "pending" ? "close_pending" : end.reason)
   } finally {
     if (!retriesDisposed(context)) sink.settle()
   }

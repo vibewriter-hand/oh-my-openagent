@@ -1,5 +1,6 @@
 import {
   buildLiveStatsTokens,
+  cancelPresentation,
   recoveryPresentation,
   excerptRendererText,
   formatStatusTarget,
@@ -25,6 +26,7 @@ const LIVE_ACTIVITY_MIN = 8
 const LIVE_SEPARATOR_WIDTH = 3
 // A parked child is not working, so its row gets a still mark instead of a spinner frame.
 const SUSPENDED_MARK = "‖"
+const UNCONFIRMED_CANCEL_MARK = "!"
 
 const TERMINAL_STATUSES: ReadonlySet<TaskStatus> = new Set(["completed", "error", "cancelled", "interrupted", "lost"])
 
@@ -42,8 +44,14 @@ export function isSuspended(record: TaskRecord): boolean {
   return !isTerminal(record.status) && recoveryPresentation(record) !== undefined
 }
 
+export function isStillWidgetRow(record: TaskRecord): boolean {
+  return isSuspended(record) || record.status === "paused" || cancelPresentation(record)?.state === "stop_unconfirmed"
+}
+
 function statusLabel(record: TaskRecord): string {
-  return recoveryPresentation(record)?.state ?? normalizeRendererText(record.status)
+  return (
+    cancelPresentation(record)?.label ?? recoveryPresentation(record)?.state ?? normalizeRendererText(record.status)
+  )
 }
 
 function optionalRendererText(value: string | undefined): string | undefined {
@@ -84,6 +92,8 @@ export function formatTaskRow(record: TaskRecord): string {
   if (identity !== normalizeRendererText(record.task_id)) parts.push(`(${normalizeRendererText(record.task_id)})`)
   parts.push(recordStatusTarget(record))
   parts.push(`mode:${normalizeRendererText(record.execution_mode)}`, `status:${statusLabel(record)}`)
+  const cancelWarning = cancelPresentation(record)?.warning
+  if (cancelWarning !== undefined) parts.push(`warning:${normalizeRendererText(cancelWarning)}`)
   if (record.pid !== undefined) parts.push(`pid:${record.pid}`)
   const progress = progressHead(record)
   if (progress !== undefined) parts.push(`progress:${progress}`)
@@ -134,20 +144,27 @@ function formatLiveBackgroundRow(
   stats?: TaskRunStats,
 ): string {
   const suspended = isSuspended(record)
+  const cancel = cancelPresentation(record)
+  const unconfirmedCancel = cancel?.state === "stop_unconfirmed"
   // A child its run's Stop paused is not working either: a resident paused child has no recovery
   // presentation, so without this it read "running"/"starting" with a clock from its creation.
-  const still = suspended || record.status === "paused"
+  const still = suspended || record.status === "paused" || unconfirmedCancel
   // A parked child shows no running time: the record has no park timestamp (`updated_at` moves with
   // every revival attempt), and a climbing timer is what made the row look alive.
   const elapsed = still ? undefined : formatElapsed(record.created_at, now)
-  const frame = still ? SUSPENDED_MARK : loadingSpinnerFrame(now)
+  const frame = unconfirmedCancel ? UNCONFIRMED_CANCEL_MARK : still ? SUSPENDED_MARK : loadingSpinnerFrame(now)
   const fullIdentity = liveTaskIdentity(record)
   const fullTarget = recordStatusTarget(record)
-  const fullActivity = still
-    ? normalizeRendererText(recoveryPresentation(record)?.text ?? statusLabel(record))
-    : activity === undefined
-      ? defaultLiveActivity(stats)
-      : normalizeRendererText(activity)
+  const fullActivity =
+    cancel !== undefined
+      ? cancel.state === "stop_unconfirmed"
+        ? "stop unconfirmed - retry (may still run on host)"
+        : "cancelling (waiting for host confirmation)"
+      : still
+        ? normalizeRendererText(recoveryPresentation(record)?.text ?? statusLabel(record))
+        : activity === undefined
+          ? defaultLiveActivity(stats)
+          : normalizeRendererText(activity)
   const minimumPartsWidth = rendererVisibleWidth(
     `${frame} ${excerptRendererText(fullIdentity, LIVE_IDENTITY_MIN)} · ${excerptRendererText(fullTarget, LIVE_TARGET_MIN)} · ${excerptRendererText(fullActivity, LIVE_ACTIVITY_MIN)}${elapsed === undefined ? "" : ` · ${elapsed}`}`,
   )
@@ -249,10 +266,11 @@ function compactTaskIdentity(record: TaskRecord, maxWidth: number, includeName: 
 }
 
 function compactTaskContext(record: TaskRecord): string {
+  const hasCancel = cancelPresentation(record) !== undefined
   return [
-    excerptRendererText(recordStatusTarget(record), 46),
+    excerptRendererText(recordStatusTarget(record), hasCancel ? 26 : 46),
     excerptRendererText(record.execution_mode, 10),
-    excerptRendererText(statusLabel(record), 9),
+    excerptRendererText(statusLabel(record), hasCancel ? 24 : 9),
   ]
     .filter((part): part is string => part !== undefined)
     .join(" ")

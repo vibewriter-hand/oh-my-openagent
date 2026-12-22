@@ -8,6 +8,8 @@ import { field, heading } from "./layout"
 const GLYPH: Record<PanelChildStatus, string> = {
   queued: "◦",
   running: "●",
+  cancelling: "◌",
+  stop_unconfirmed: "!",
   resuming: "‖",
   ending: "‖",
   finished: "✓",
@@ -18,11 +20,18 @@ const GLYPH: Record<PanelChildStatus, string> = {
 const COLOR: Record<PanelChildStatus, PanelRow["color"]> = {
   queued: "dim",
   running: "text",
+  cancelling: "warning",
+  stop_unconfirmed: "warning",
   resuming: "muted",
   ending: "muted",
   finished: "muted",
   failed: "error",
   cancelled: "dim",
+}
+
+function statusDisplay(status: PanelChildStatus): string {
+  if (status === "stop_unconfirmed") return "stop unconfirmed - retry"
+  return status
 }
 
 /**
@@ -32,12 +41,16 @@ const COLOR: Record<PanelChildStatus, PanelRow["color"]> = {
 export function buildAgentRows(children: readonly PanelChild[], now: number, width: number): readonly PanelRow[] {
   if (width <= 0 || children.length === 0) return []
   const running = children.filter((child) => child.status === "running" || child.status === "queued").length
+  const cancelling = children.filter((child) => child.status === "cancelling").length
+  const unconfirmed = children.filter((child) => child.status === "stop_unconfirmed").length
   // Parked children are counted on their own: folding them into either side would say the engine is
   // working on something it is holding, or that it finished something it did not.
   const parked = children.filter((child) => child.status === "resuming" || child.status === "ending").length
-  const done = children.length - running - parked
+  const done = children.length - running - cancelling - unconfirmed - parked
   const summary = [
     running > 0 ? `${running} running` : undefined,
+    cancelling > 0 ? `${cancelling} cancelling` : undefined,
+    unconfirmed > 0 ? `${unconfirmed} stop unconfirmed` : undefined,
     parked > 0 ? `${parked} parked` : undefined,
     `${done} done`,
   ]
@@ -45,15 +58,24 @@ export function buildAgentRows(children: readonly PanelChild[], now: number, wid
     .join(" · ")
   const rows: PanelRow[] = [heading("AGENTS", summary)]
   for (const child of children) {
-    const elapsed =
-      child.status === "resuming" || child.status === "ending"
-        ? undefined
-        : duration((child.finishedAt ?? now) - child.startedAt)
+    const noElapsed =
+      child.status === "resuming" ||
+      child.status === "ending" ||
+      child.status === "cancelling" ||
+      child.status === "stop_unconfirmed"
+    const elapsed = noElapsed ? undefined : duration((child.finishedAt ?? now) - child.startedAt)
     const head =
       elapsed === undefined
         ? `${GLYPH[child.status]} ${child.name}`
         : `${GLYPH[child.status]} ${child.name}  ${elapsed}`
-    const activity = child.status === "running" ? child.activity : undefined
+    const activity =
+      child.status === "running"
+        ? child.activity
+        : child.status === "cancelling"
+          ? "cancelling"
+          : child.status === "stop_unconfirmed"
+            ? "stop unconfirmed (may still run on host)"
+            : undefined
     const text = activity === undefined ? head : `${head}  ${activity}`
     rows.push({
       text: truncateVisible(text, width),
@@ -72,11 +94,16 @@ export function buildAgentCardRows(child: PanelChild, now: number): readonly Pan
   const rows: PanelRow[] = [
     field(
       "status",
-      `${GLYPH[child.status]} ${child.status}${child.parkedReason === undefined ? "" : ` (${child.parkedReason})`}`,
+      `${GLYPH[child.status]} ${statusDisplay(child.status)}${child.parkedReason === undefined ? "" : ` (${child.parkedReason})`}`,
       COLOR[child.status],
     ),
   ]
-  if (child.status !== "resuming" && child.status !== "ending")
+  if (
+    child.status !== "resuming" &&
+    child.status !== "ending" &&
+    child.status !== "cancelling" &&
+    child.status !== "stop_unconfirmed"
+  )
     rows.push(field("elapsed", duration((child.finishedAt ?? now) - child.startedAt)))
   if (child.parkedReason !== undefined) rows.push(field("reason", child.parkedReason, "muted"))
   if (child.category !== undefined) rows.push(field("category", child.category))

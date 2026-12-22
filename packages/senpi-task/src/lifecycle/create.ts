@@ -25,6 +25,7 @@ import type { SuspendInput, TaskLifecycle } from "./types"
 import { startLiveParentRecovery } from "./live-parent-recovery"
 import { createRevivalPasses } from "./revival-pending"
 import { retrySuspendedClosures } from "./suspended-closures"
+import { hasUnconfirmedCancels, retryUnconfirmedCancels } from "./unconfirmed-cancels"
 
 /**
  * Bind the lifecycle operations to a store + residency registry + config. The returned object is the
@@ -37,6 +38,7 @@ export function createTaskLifecycle(deps: LifecycleDeps): TaskLifecycle {
   const generations = new Map<string | undefined, number>()
   const cleanup = async () => {
     retrySuspendedClosures(context)
+    await retryUnconfirmedCancels(context)
     return cleanupExpiredRecords(context)
   }
   const passes = createRevivalPasses()
@@ -73,6 +75,10 @@ export function createTaskLifecycle(deps: LifecycleDeps): TaskLifecycle {
       context.kernelToolBindings?.releaseAll()
     },
     admitResident: (parentSessionId: string) => admitResident(context, parentSessionId),
+    notifyHostReachable: async (socket: string) => {
+      if (disposed) return []
+      return retryUnconfirmedCancels(context, { socket })
+    },
     reconcileOnSessionStart: async (parentSessionId?: string, signal?: AbortSignal) => {
       if (disposed || signal?.aborted) return { outcomes: [] }
       const generation = generations.get(parentSessionId) ?? 0
@@ -81,10 +87,16 @@ export function createTaskLifecycle(deps: LifecycleDeps): TaskLifecycle {
       const pass = { ...context, reconcileActive: active }
       if (parentSessionId !== undefined) resumeScopedRetries(context, parentSessionId)
       retrySuspendedClosures(context, parentSessionId)
+      const unconfirmedScope = parentSessionId === undefined ? {} : { parentSessionId }
       const result = await recovery.reconcile(async () => {
+        const unconfirmed = hasUnconfirmedCancels(pass, unconfirmedScope)
+          ? await retryUnconfirmedCancels(pass, unconfirmedScope)
+          : []
+        if (!active()) return { outcomes: unconfirmed }
         const initial = await reconcileOnSessionStart(pass, parentSessionId)
-        if (!active()) return { outcomes: [] }
-        return { outcomes: await reconcileDeferredDeadChildren(pass, initial.outcomes, parentSessionId) }
+        if (!active()) return { outcomes: [...unconfirmed, ...initial.outcomes] }
+        const deferred = await reconcileDeferredDeadChildren(pass, initial.outcomes, parentSessionId)
+        return { outcomes: unconfirmed.length === 0 ? deferred : [...unconfirmed, ...deferred] }
       })
       if (!active()) return { outcomes: [] }
       retryDeferredHostSessions(context, result.outcomes, parentSessionId)

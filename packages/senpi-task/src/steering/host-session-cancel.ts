@@ -43,14 +43,25 @@ export function createHostSessionCancel(deps: HostSessionCancelDeps) {
     const recovering = handle?.transportRecovering?.() === true
     let requested = false
     const fresh =
-      record.cancel_requested === undefined
+      record.cancel_requested === undefined || record.cancel_requested.unconfirmed_at !== undefined
         ? port.store.mutate(taskId, (current) => {
-            if (!ownsPendingStop(record, current) || current.cancel_requested !== undefined) return current
-            requested = true
-            const message = withDroppedSteeringNotice(reason, current.pending_steering?.length ?? 0)
+            if (!ownsPendingStop(record, current)) return current
+            const timestamp = nowIso()
+            if (current.cancel_requested === undefined) {
+              requested = true
+              const message = withDroppedSteeringNotice(reason, current.pending_steering?.length ?? 0)
+              return {
+                ...current,
+                updated_at: timestamp,
+                cancel_requested: { requested_at: timestamp, ...(message !== undefined ? { reason: message } : {}) },
+              }
+            }
+            if (current.cancel_requested.unconfirmed_at === undefined) return current
+            const { unconfirmed_at: _at, unconfirmed_reason: _reason, ...pendingRequest } = current.cancel_requested
             return {
               ...current,
-              cancel_requested: { requested_at: nowIso(), ...(message !== undefined ? { reason: message } : {}) },
+              updated_at: timestamp,
+              cancel_requested: pendingRequest,
             }
           })
         : record
@@ -97,6 +108,28 @@ export function createHostSessionCancel(deps: HostSessionCancelDeps) {
       await port.destruction.destroyResidentTask(taskId, "cancel")
       return true
     }
+    const markUnconfirmed = (unconfirmedReason: string): void => {
+      if (!current() || !ownsPendingStop(record, port.store.load(taskId))) return
+      const timestamp = nowIso()
+      let marked = false
+      port.store.mutate(taskId, (latest) => {
+        if (!ownsPendingStop(record, latest) || latest.cancel_requested === undefined) return latest
+        if (latest.cancel_requested.unconfirmed_at !== undefined) return latest
+        marked = true
+        return {
+          ...latest,
+          updated_at: timestamp,
+          cancel_requested: {
+            ...latest.cancel_requested,
+            unconfirmed_at: timestamp,
+            unconfirmed_reason: unconfirmedReason,
+          },
+        }
+      })
+      if (!marked) return
+      if (port.releaseUnconfirmedStop !== undefined) port.releaseUnconfirmedStop(taskId)
+      else port.releaseTaskLeases?.(taskId)
+    }
     const run = async (): Promise<CancelOutcome> => {
       let driving = false
       try {
@@ -112,6 +145,7 @@ export function createHostSessionCancel(deps: HostSessionCancelDeps) {
               ended: async () => {
                 await finish()
               },
+              exhausted: markUnconfirmed,
               settle,
             })
             driving = true

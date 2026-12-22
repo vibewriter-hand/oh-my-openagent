@@ -231,4 +231,7 @@ export type TaskRecord = TaskRecordInput &
 export type CancelRequest = {
   readonly requested_at: string
   readonly reason?: string
+  /** Set once the recovery bound and bounded stop retries exhaust without host confirmation (#17620). */
+  readonly unconfirmed_at?: string
+  readonly unconfirmed_reason?: string
 }

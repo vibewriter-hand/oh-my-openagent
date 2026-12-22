@@ -434,6 +434,12 @@ export type { NoticeLine, NoticeSpec, NoticeTheme, NoticeTone } from "./notice-b
 export { loadPiTui } from "./lazy/pi-tui"
 export { recoveryPresentation } from "./state/recovery-presentation"
 export {
+  cancelPresentation,
+  STOP_UNCONFIRMED_WARNING,
+  type CancelPresentation,
+  type CancelPresentationState,
+} from "./state/cancel-presentation"
+export {
   buildCompletionDetails,
   buildCompletionMessage,
   completionMessageLines,
